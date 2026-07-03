@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>箭头解密 - 原生JS版本</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #f5f5f5;
+      font-family: "Microsoft YaHei", Arial, sans-serif;
+      color: #222;
+    }
+    .app {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 16px 16px 32px;
+    }
+    .hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .title {
+      font-size: 22px;
+      font-weight: 600;
+    }
+    .life {
+      font-size: 18px;
+    }
+    .buttons {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      padding: 8px 12px;
+      font-size: 14px;
+      border: 1px solid #ccc;
+      background: white;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:active {
+      transform: translateY(1px);
+    }
+    .status {
+      margin: 8px 0 12px;
+      font-size: 16px;
+      min-height: 20px;
+      color: #d84315;
+      font-weight: 600;
+    }
+    .canvas-wrap {
+      background: white;
+      border-radius: 10px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+      padding: 12px;
+    }
+    canvas {
+      width: 900px;
+      height: 650px;
+      display: block;
+      margin: 0 auto;
+      background: #fafafa;
+      border-radius: 8px;
+    }
+    @media (max-width: 960px) {
+      canvas {
+        width: 100%;
+        height: 60vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="hud">
+      <div class="title" id="title">第1关</div>
+      <div class="life" id="life">生命值：3/3</div>
+      <div class="buttons">
+        <button id="btn-prev">上一关</button>
+        <button id="btn-next">下一关</button>
+        <button id="btn-reset">重置</button>
+        <button id="btn-grid">网格点：开</button>
+        <button id="btn-load">加载关卡文件</button>
+      </div>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="canvas-wrap">
+      <canvas id="game" width="900" height="650"></canvas>
+    </div>
+  </div>
+  <input id="file-input" type="file" accept=".txt,.json" style="display:none">
+
+  <script>
+    const levelDataUrl = "../assets/resources/Data/mapdata.txt"
+    let levelStrings = []
+
+    class GameMapData {
+      constructor(dataString) {
+        this.width = 0
+        this.height = 0
+        this.currentDataString = dataString
+        this.user_data = []
+        this.default_data = []
+        this.arrowDataArray = []
+        this.max_life = 3
+        this.current_life = 3
+        this.loadData()
+      }
+
+      static createMapByStr(dataStr) {
+        if (!dataStr || dataStr.length < 1) return null
+        const arr = dataStr.split(";")
+        if (arr.length !== 3) return null
+        const width = parseInt(arr[0])
+        const height = parseInt(arr[1])
+        const mm = new GameMapData(dataStr)
+        mm.width = width
+        mm.height = height
+        mm.loadData()
+        return mm
+      }
+
+      loadData() {
+        this.user_data = []
+        this.arrowDataArray = []
+        const arr = this.currentDataString.split(";")
+        if (arr.length === 3) {
+          const width = parseInt(arr[0])
+          const height = parseInt(arr[1])
+          this.width = width
+          this.height = height
+          for (let y = 0; y < this.height; y++) {
+            this.user_data.push([])
+            for (let x = 0; x < this.width; x++) {
+              this.user_data[y].push(0)
+            }
+          }
+          const arrow_arr = []
+          const v_arr = arr[2].split("|")
+          for (let i = 0; i < v_arr.length; i++) {
+            const t_arr = v_arr[i].split(",").filter(s => s.length > 0)
+            if (t_arr.length > 0) {
+              const path_arr = []
+              for (let j = 0; j < t_arr.length; j++) {
+                const index = parseInt(t_arr[j])
+                const x = Math.floor(index % width)
+                const y = Math.floor(index / width)
+                path_arr.push([x, y])
+              }
+              if (path_arr.length >= 2) {
+                const direction = this.getDirection(path_arr[path_arr.length - 2], path_arr[path_arr.length - 1])
+                const item = {
+                  path: path_arr,
+                  direction: direction,
+                  has_runout: false,
+                  animation_index: 0
+                }
+                arrow_arr.push(item)
+              }
+            }
+          }
+          this.arrowDataArray = arrow_arr
+        }
+        this.updateUserDataFromArrowData()
+        this.default_data = this.copyData(this.user_data)
+        this.current_life = this.max_life
+      }
+
+      copyData(data) {
+        const arr = []
+        for (let y = 0; y < this.height; y++) {
+          arr.push([])
+          for (let x = 0; x < this.width; x++) {
+            arr[y].push(data[y][x])
+          }
+        }
+        return arr
+      }
+
+      isViablePosition(x, y) {
+        return x >= 0 && x < this.width && y >= 0 && y < this.height
+      }
+
+      isViablePositionIndex(index) {
+        return index >= 0 && index < this.width * this.height
+      }
+
+      getMaxLife() {
+        return this.max_life
+      }
+
+      getCurrentLife() {
+        return this.current_life
+      }
+
+      getDirection(p1, p2) {
+        const px1 = p1[0]
+        const py1 = p1[1]
+        const px2 = p2[0]
+        const py2 = p2[1]
+        if (px1 === px2) {
+          return py1 > py2 ? 0 : 2
+        } else if (py1 === py2) {
+          return px1 > px2 ? 3 : 1
+        }
+        return -1
+      }
+
+      updateUserDataFromArrowData() {
+        for (let y = 0; y < this.height; y++) {
+          for (let x = 0; x < this.width; x++) {
+            this.user_data[y][x] = 0
+          }
+        }
+        for (let i = 0; i < this.arrowDataArray.length; i++) {
+          const arrow_data = this.arrowDataArray[i]
+          const path_arr = arrow_data.path
+          const has_runout = arrow_data.has_runout
+          if (has_runout) continue
+          for (let j = 0; j < path_arr.length; j++) {
+            const point = path_arr[j]
+            const px = point[0]
+            const py = point[1]
+            this.user_data[py][px] = 10000 + i
+          }
+        }
+      }
+
+      canRunOut(p, direction, data) {
+        if (!p || p.length !== 2) return false
+        const px = p[0]
+        const py = p[1]
+        if (direction === 0) {
+          if (py === 0) return true
+          for (let y = py - 1; y >= 0; y--) {
+            if (data[y][px] > 0) return false
+          }
+        } else if (direction === 1) {
+          if (px === this.width - 1) return true
+          for (let x = px + 1; x < this.width; x++) {
+            if (data[py][x] > 0) return false
+          }
+        } else if (direction === 2) {
+          if (py === this.height - 1) return true
+          for (let y = py + 1; y < this.height; y++) {
+            if (data[y][px] > 0) return false
+          }
+        } else if (direction === 3) {
+          if (px === 0) return true
+          for (let x = px - 1; x >= 0; x--) {
+            if (data[py][x] > 0) return false
+          }
+        }
+        return true
+      }
+
+      userAction(index) {
+        const x = Math.floor(index % this.width)
+        const y = Math.floor(index / this.width)
+        if (this.isViablePosition(x, y)) {
+          const arrow_index = this.user_data[y][x] - 10000
+          if (arrow_index >= 0 && arrow_index < this.arrowDataArray.length) {
+            const arrow_data = this.arrowDataArray[arrow_index]
+            if (arrow_data.has_runout) return -1
+            const path_arr = arrow_data.path
+            const direction = arrow_data.direction
+            const point = path_arr[path_arr.length - 1]
+            if (this.canRunOut(point, direction, this.user_data)) {
+              return arrow_index
+            } else {
+              this.current_life--
+              return -99
+            }
+          }
+        }
+        return -1
+      }
+
+      arrowRunOut(index) {
+        if (index < 0 || index >= this.arrowDataArray.length) return null
+        const arrow_data = this.arrowDataArray[index]
+        arrow_data.has_runout = true
+        this.updateUserDataFromArrowData()
+        return arrow_data
+      }
+
+      hasFailed() {
+        return this.current_life <= 0
+      }
+
+      hasFinished() {
+        for (let i = 0; i < this.arrowDataArray.length; i++) {
+          if (!this.arrowDataArray[i].has_runout) return false
+        }
+        return true
+      }
+    }
+
+    const canvas = document.getElementById("game")
+    const ctx = canvas.getContext("2d")
+    const titleEl = document.getElementById("title")
+    const lifeEl = document.getElementById("life")
+    const statusEl = document.getElementById("status")
+    const btnPrev = document.getElementById("btn-prev")
+    const btnNext = document.getElementById("btn-next")
+    const btnReset = document.getElementById("btn-reset")
+    const btnGrid = document.getElementById("btn-grid")
+    const btnLoad = document.getElementById("btn-load")
+    const fileInput = document.getElementById("file-input")
+
+    const palette = ["#1ba784", "#ed5126", "#2A52BE", "#96c24e", "#f9595c", "#fc8c23", "#4A7856", "#C77DFF", "#577590", "#F9C74F", "#43AA8B", "#E63946", "#4CC9F0", "#194B96", "#FFD166", "#7209B7", "#F72585"]
+
+    let currentLevelIndex = 0
+    let mapData = null
+    let runoutArrows = []
+    let showGrid = true
+    let gameState = "playing"
+    const animateGridLen = 4
+    const animateDuration = 10
+    let runoutAccumulator = 0
+
+    function setStatus(text, state) {
+      statusEl.textContent = text
+      gameState = state
+    }
+
+    function initLevel(index) {
+      if (!levelStrings.length) return
+      if (index < 0) index = 0
+      if (index >= levelStrings.length) index = levelStrings.length - 1
+      currentLevelIndex = index
+      mapData = GameMapData.createMapByStr(levelStrings[currentLevelIndex])
+      runoutArrows = []
+      runoutAccumulator = 0
+      gameState = "playing"
+      statusEl.textContent = ""
+      updateHUD()
+    }
+
+    function updateHUD() {
+      if (!mapData) return
+      titleEl.textContent = "第" + (currentLevelIndex + 1) + "关"
+      lifeEl.textContent = "生命值：" + mapData.getCurrentLife() + "/" + mapData.getMaxLife()
+    }
+
+    function getGridMetrics() {
+      const numW = mapData.width
+      const numH = mapData.height
+      const maxCell = Math.min(canvas.width * 0.98 / numW, canvas.height * 0.98 / numH, canvas.width * 0.33)
+      const lineWidth = Math.min(Math.max(maxCell * 0.32, 7), 22)
+      const arrowSide = Math.min(Math.max(maxCell * 0.52, 12), 34)
+      const margin = Math.max(lineWidth, arrowSide)
+      const safeCell = Math.min((canvas.width - margin * 2) / numW, (canvas.height - margin * 2) / numH, canvas.width * 0.33)
+      const cellSize = Math.max(1, safeCell)
+      const startX = (canvas.width - cellSize * numW) / 2
+      const startY = (canvas.height - cellSize * numH) / 2
+      return { cellSize, startX, startY }
+    }
+
+    function getCellCenter(x, y) {
+      const { cellSize, startX, startY } = getGridMetrics()
+      return {
+        cx: startX + cellSize * (x + 0.5),
+        cy: startY + cellSize * (y + 0.5)
+      }
+    }
+
+    function drawGridPoints() {
+      if (!showGrid) return
+      const { cellSize, startX, startY } = getGridMetrics()
+      const radius = Math.max(2, Math.min(4, cellSize * 0.08))
+      ctx.fillStyle = "#b0b0b0"
+      for (let y = 0; y < mapData.height; y++) {
+        for (let x = 0; x < mapData.width; x++) {
+          const cx = startX + cellSize * (x + 0.5)
+          const cy = startY + cellSize * (y + 0.5)
+          ctx.beginPath()
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+    }
+
+    function isValidDirection(direction) {
+      return direction === 0 || direction === 1 || direction === 2 || direction === 3
+    }
+
+    function calcArrowPoints(direction, tip, size) {
+      if (!isValidDirection(direction)) return null
+      const halfSize = size / 2
+      const p1 = { x: tip.x, y: tip.y }
+      const p2 = { x: tip.x, y: tip.y }
+      if (direction === 0) {
+        p1.x -= halfSize
+        p1.y += size
+        p2.x += halfSize
+        p2.y += size
+      } else if (direction === 1) {
+        p1.x -= size
+        p1.y -= halfSize
+        p2.x -= size
+        p2.y += halfSize
+      } else if (direction === 2) {
+        p1.x -= halfSize
+        p1.y -= size
+        p2.x += halfSize
+        p2.y -= size
+      } else {
+        p1.x += size
+        p1.y -= halfSize
+        p2.x += size
+        p2.y += halfSize
+      }
+      return [p1, p2]
+    }
+
+    function drawArrowHead(x, y, direction, size, color) {
+      if (!isValidDirection(direction)) return
+      const points = calcArrowPoints(direction, { x, y }, size)
+      if (!points) return
+      ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.moveTo(x, y)
+      ctx.lineTo(points[0].x, points[0].y)
+      ctx.lineTo(points[1].x, points[1].y)
+      ctx.closePath()
+      ctx.fill()
+    }
+
+    function drawArrowPath(path, direction, color) {
+      const { cellSize } = getGridMetrics()
+      const lineWidth = Math.min(Math.max(cellSize * 0.35, 8), 25) * 0.5
+      const arrowSide = Math.min(Math.max(cellSize * 0.45, 10), 30) * 0.5
+      ctx.strokeStyle = color
+      ctx.fillStyle = color
+      ctx.lineWidth = lineWidth
+      ctx.lineCap = "round"
+      ctx.lineJoin = "round"
+      for (let i = 0; i < path.length; i++) {
+        const p = path[i]
+        const c = getCellCenter(p[0], p[1])
+        if (i === 0) {
+          ctx.beginPath()
+          ctx.moveTo(c.cx, c.cy)
+        } else {
+          ctx.lineTo(c.cx, c.cy)
+        }
+        ctx.stroke()
+        if (i === 0) {
+          continue
+        }
+        if (i === path.length - 1) {
+          drawArrowHead(c.cx, c.cy, direction, arrowSide, color)
+          ctx.stroke()
+        }
+      }
+    }
+
+    function getSubGridPoint(point, offset, direction) {
+      const x = point[0]
+      const y = point[1]
+      if (direction === 0) return [x, y - offset]
+      if (direction === 1) return [x + offset, y]
+      if (direction === 2) return [x, y + offset]
+      return [x - offset, y]
+    }
+
+    function stepRunoutAnimation(steps) {
+      for (let i = 0; i < runoutArrows.length; i++) {
+        runoutArrows[i].animation_index += steps
+      }
+    }
+
+    function drawRunoutArrows() {
+      const { cellSize } = getGridMetrics()
+      const lineWidth = Math.min(Math.max(cellSize * 0.35, 8), 25) * 0.5
+      const arrowSide = Math.min(Math.max(cellSize * 0.45, 10), 30) * 0.5
+      const newRunout = []
+      for (let i = 0; i < runoutArrows.length; i++) {
+        const arrow = runoutArrows[i]
+        const path = arrow.path
+        const direction = arrow.direction
+        const animationIndex = arrow.animation_index
+        const gpIndex = Math.floor(animationIndex / animateGridLen)
+        const gpOffset = (animationIndex % animateGridLen) / animateGridLen
+        const arrowIndex = mapData.arrowDataArray.indexOf(arrow)
+        const colorIndex = arrowIndex >= 0 ? arrowIndex : i
+        const color = palette[colorIndex % palette.length]
+        ctx.strokeStyle = color
+        ctx.fillStyle = color
+        ctx.lineWidth = lineWidth
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        if (gpIndex < path.length - 1) {
+          ctx.beginPath()
+          for (let j = gpIndex; j < path.length; j++) {
+            const point = path[j]
+            let x = point[0]
+            let y = point[1]
+            if (j === gpIndex) {
+              const nextPoint = path[j + 1]
+              const pDirection = mapData.getDirection(point, nextPoint)
+              const offsetPoint = getSubGridPoint(point, gpOffset, pDirection)
+              x = offsetPoint[0]
+              y = offsetPoint[1]
+            } else if (j === path.length - 1) {
+              const extraOffset = animationIndex / animateGridLen
+              const offsetPoint = getSubGridPoint(point, extraOffset, direction)
+              x = offsetPoint[0]
+              y = offsetPoint[1]
+            }
+            const center = getCellCenter(x, y)
+            if (j === gpIndex) ctx.moveTo(center.cx, center.cy)
+            else ctx.lineTo(center.cx, center.cy)
+            ctx.stroke()
+            if (j === path.length - 1) {
+              drawArrowHead(center.cx, center.cy, direction, arrowSide, color)
+              ctx.stroke()
+            }
+          }
+          newRunout.push(arrow)
+        } else {
+          const point = path[path.length - 1]
+          const extraOffset01 = animationIndex / animateGridLen - path.length + 1
+          const extraOffset02 = animationIndex / animateGridLen
+          const offsetPoint1 = getSubGridPoint(point, extraOffset01, direction)
+          const offsetPoint2 = getSubGridPoint(point, extraOffset02, direction)
+          const center1 = getCellCenter(offsetPoint1[0], offsetPoint1[1])
+          const center2 = getCellCenter(offsetPoint2[0], offsetPoint2[1])
+          ctx.beginPath()
+          ctx.moveTo(center1.cx, center1.cy)
+          ctx.lineTo(center2.cx, center2.cy)
+          ctx.stroke()
+          drawArrowHead(center2.cx, center2.cy, direction, arrowSide, color)
+          const out = offsetPoint1[0] < -1 || offsetPoint1[0] > mapData.width || offsetPoint1[1] < -1 || offsetPoint1[1] > mapData.height
+          if (!out) newRunout.push(arrow)
+        }
+      }
+      runoutArrows = newRunout
+    }
+
+    function draw() {
+      if (!mapData) return
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      drawGridPoints()
+      for (let i = 0; i < mapData.arrowDataArray.length; i++) {
+        const arrow = mapData.arrowDataArray[i]
+        if (arrow.has_runout) continue
+        const color = palette[i % palette.length]
+        drawArrowPath(arrow.path, arrow.direction, color)
+      }
+    }
+
+    let lastTime = 0
+    function loop(ts) {
+      const delta = ts - lastTime
+      lastTime = ts
+      draw()
+      if (runoutArrows.length > 0) {
+        runoutAccumulator += delta
+        if (runoutAccumulator >= animateDuration) {
+          const steps = Math.floor(runoutAccumulator / animateDuration)
+          stepRunoutAnimation(steps)
+          runoutAccumulator -= steps * animateDuration
+        }
+        drawRunoutArrows()
+      }
+      requestAnimationFrame(loop)
+    }
+
+    canvas.addEventListener("click", (event) => {
+      if (!mapData) return
+      if (gameState !== "playing") return
+      const rect = canvas.getBoundingClientRect()
+      const x = (event.clientX - rect.left) * (canvas.width / rect.width)
+      const y = (event.clientY - rect.top) * (canvas.height / rect.height)
+      const { cellSize, startX, startY } = getGridMetrics()
+      const gx = Math.floor((x - startX) / cellSize)
+      const gy = Math.floor((y - startY) / cellSize)
+      if (gx < 0 || gx >= mapData.width || gy < 0 || gy >= mapData.height) return
+      const index = gy * mapData.width + gx
+      const arrowIndex = mapData.userAction(index)
+      if (arrowIndex >= 0) {
+        const arrowData = mapData.arrowRunOut(arrowIndex)
+        if (arrowData) {
+          runoutArrows.push(arrowData)
+        }
+      } else if (arrowIndex === -99) {
+        setStatus("箭头有冲突，无法挪开箭头", "playing")
+      }
+      updateHUD()
+      if (mapData.hasFinished()) {
+        setStatus("通关成功", "success")
+      } else if (mapData.hasFailed()) {
+        setStatus("失败，生命值耗尽", "failed")
+      }
+    })
+
+    btnReset.addEventListener("click", () => initLevel(currentLevelIndex))
+    btnPrev.addEventListener("click", () => initLevel(currentLevelIndex - 1))
+    btnNext.addEventListener("click", () => initLevel(currentLevelIndex + 1))
+    btnGrid.addEventListener("click", () => {
+      showGrid = !showGrid
+      btnGrid.textContent = "网格点：" + (showGrid ? "开" : "关")
+    })
+
+    function setLevelStrings(data) {
+      levelStrings = Array.isArray(data) ? data : []
+      if (levelStrings.length) {
+        setStatus("", "playing")
+        initLevel(0)
+      } else {
+        setStatus("关卡数据为空", "failed")
+      }
+    }
+
+    function parseLevelText(text) {
+      const trimmed = text.trim()
+      return JSON.parse(trimmed)
+    }
+
+    function loadLevelData() {
+      setStatus("正在加载关卡数据", "loading")
+      fetch(levelDataUrl)
+        .then(res => res.text())
+        .then(text => setLevelStrings(parseLevelText(text)))
+        .catch(() => {
+          setStatus("无法读取关卡数据，请使用加载关卡文件按钮选择 mapdata.txt", "failed")
+        })
+    }
+
+    btnLoad.addEventListener("click", () => fileInput.click())
+    fileInput.addEventListener("change", (event) => {
+      const file = event.target.files[0]
+      if (!file) return
+      const reader = new FileReader()
+      reader.onload = () => {
+        try {
+          setLevelStrings(parseLevelText(reader.result))
+        } catch (e) {
+          setStatus("关卡文件解析失败", "failed")
+        }
+      }
+      reader.readAsText(file)
+    })
+
+    loadLevelData()
+    requestAnimationFrame(loop)
+  </script>
+</body>
+</html>
