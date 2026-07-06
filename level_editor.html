@@ -233,6 +233,74 @@
       padding: 3px 8px; font-size: 12px;
     }
     .life-row { display: flex; align-items: center; gap: 8px; }
+
+    /* ---- 图片生成弹窗 ---- */
+    .modal-overlay {
+      display: none;
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,0.5);
+      z-index: 1000;
+      align-items: center; justify-content: center;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal {
+      width: 520px; max-width: 92vw; max-height: 90vh;
+      overflow-y: auto;
+      background: white;
+      border-radius: 10px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.3);
+      display: flex; flex-direction: column;
+    }
+    .modal-header {
+      background: #1f2937; color: #f9fafb;
+      padding: 12px 18px; border-radius: 10px 10px 0 0;
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 15px; font-weight: 600;
+    }
+    .modal-close {
+      background: transparent; border: none; color: #f9fafb;
+      font-size: 20px; cursor: pointer; padding: 0 4px; line-height: 1;
+    }
+    .modal-close:hover { color: #fca5a5; }
+    .modal-body { padding: 16px 18px 18px; }
+    .modal-body .row {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 12px; flex-wrap: wrap;
+    }
+    .modal-body label { font-size: 13px; color: #374151; }
+    .modal-body input[type=number] {
+      width: 60px; padding: 4px 6px; border: 1px solid #d1d5db;
+      border-radius: 4px; font-size: 13px;
+    }
+    .modal-body input[type=range] { vertical-align: middle; width: 200px; }
+    .modal-body .val-badge {
+      display: inline-block; min-width: 28px; text-align: center;
+      background: #e5e7eb; border-radius: 4px; padding: 1px 6px;
+      font-size: 12px; font-family: Consolas, monospace;
+    }
+    .modal-body .checkbox-row { gap: 6px; }
+    .preview-wrap {
+      display: flex; gap: 14px; flex-wrap: wrap;
+      margin: 6px 0 14px;
+    }
+    .preview-box {
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+    }
+    .preview-box .caption { font-size: 12px; color: #6b7280; }
+    .preview-box canvas, .preview-box img {
+      width: 220px; height: 220px;
+      background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px;
+      object-fit: contain; image-rendering: pixelated;
+    }
+    .modal-hint {
+      font-size: 12px; color: #92400e; background: #fef3c7;
+      border: 1px solid #fde68a; border-radius: 6px; padding: 8px 10px;
+      line-height: 1.5; margin: 6px 0 14px;
+    }
+    .modal-footer {
+      display: flex; gap: 8px; justify-content: flex-end;
+      padding-top: 6px; border-top: 1px solid #f0f0f0;
+    }
   </style>
 </head>
 <body>
@@ -269,6 +337,7 @@
     <button id="btn-clear" class="ghost-dark">清空路径</button>
     <button id="btn-validate" class="ghost-dark">可解性校验</button>
     <button id="btn-import" class="ghost-dark">导入 mapdata</button>
+    <button id="btn-image" class="ghost-dark">🖼 上传图片</button>
     <button id="btn-export-cur" class="ghost-dark">导出本关</button>
     <button id="btn-export-all" class="ghost-dark">导出全部</button>
     <button id="btn-play" class="primary">▶ 试玩</button>
@@ -324,6 +393,59 @@
           <li><b>占格冲突</b>：与已有路径重叠时无法画入。</li>
           <li><b>试玩</b>：点箭头把它移出网格，全部清空即通关。</li>
         </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 图片生成弹窗 -->
+<div id="image-dialog" class="modal-overlay">
+  <div class="modal">
+    <div class="modal-header">
+      <span>🖼 从图片生成关卡</span>
+      <button class="modal-close" id="img-close" title="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="row">
+        <button id="img-pick">选择图片…</button>
+        <span id="img-name" style="font-size:12px;color:#6b7280">未选择</span>
+        <input id="image-input" type="file" accept="image/*" style="display:none">
+      </div>
+
+      <div class="row">
+        <label>二值化阈值</label>
+        <input type="range" id="img-threshold" min="0" max="255" value="128">
+        <span class="val-badge" id="img-threshold-val">128</span>
+        <label class="checkbox-row" style="margin-left:10px">
+          <input type="checkbox" id="img-invert"> 反色（浅底深色图）
+        </label>
+      </div>
+
+      <div class="row">
+        <label>网格宽</label>
+        <input type="number" id="img-width" min="4" max="80" value="20">
+        <label>高</label>
+        <input type="number" id="img-height" min="4" max="80" value="20">
+        <label style="margin-left:10px">最小连通块</label>
+        <input type="number" id="img-minsize" min="1" max="50" value="2">
+      </div>
+
+      <div class="preview-wrap">
+        <div class="preview-box">
+          <canvas id="binary-preview" width="220" height="220"></canvas>
+          <span class="caption">二值化预览（黑=前景）</span>
+        </div>
+      </div>
+
+      <div class="modal-hint">
+        采用<b>近似 ASCII Art</b>策略：路径<b>只走图片前景像素</b>，拼出来的形状就是原图轮廓。为保证<b>生成即可解</b>，被前景完全包住的中心区域会自动留空（实心图会变成稀疏填充）。生成后可在画布上手动增删路径微调。
+      </div>
+
+      <div id="img-status" class="status-box idle" style="margin-top:0;margin-bottom:10px">选择图片后预览将自动刷新。</div>
+
+      <div class="modal-footer">
+        <button id="img-cancel">取消</button>
+        <button id="img-generate" class="primary" disabled>生成关卡</button>
       </div>
     </div>
   </div>
@@ -959,6 +1081,64 @@ function flashStatus(text, cls) {
 /* =========================================================
  *  校验
  * =======================================================*/
+// 通用可解性模拟：给定任意 paths 数组与网格尺寸，返回死锁箭头的索引集合。
+// paths 元素为 [[x,y],...]；不依赖 editorState，供图像生成器复用。
+function simulateSolvability(paths, width, height) {
+  if (paths.length === 0) return { solved: true, stuckIdx: [] };
+  const arrows = [];
+  for (let i = 0; i < paths.length; i++) {
+    const p = paths[i];
+    if (p.length < 2) continue;
+    let dir = -1;
+    const p1 = p[p.length - 2], p2 = p[p.length - 1];
+    if (p1[0] === p2[0]) dir = p1[1] > p2[1] ? 0 : 2;
+    else if (p1[1] === p2[1]) dir = p1[0] > p2[0] ? 3 : 1;
+    if (dir < 0) continue;
+    arrows.push({ idx: i, path: p, direction: dir, has_runout: false });
+  }
+  function rebuild() {
+    const data = [];
+    for (let y = 0; y < height; y++) data.push(new Array(width).fill(0));
+    for (let k = 0; k < arrows.length; k++) {
+      if (arrows[k].has_runout) continue;
+      for (const pt of arrows[k].path) data[pt[1]][pt[0]] = k + 1;
+    }
+    return data;
+  }
+  function canRunOut(p, direction, data) {
+    const px = p[0], py = p[1];
+    if (direction === 0) {
+      if (py === 0) return true;
+      for (let y = py - 1; y >= 0; y--) if (data[y][px] > 0) return false;
+    } else if (direction === 1) {
+      if (px === width - 1) return true;
+      for (let x = px + 1; x < width; x++) if (data[py][x] > 0) return false;
+    } else if (direction === 2) {
+      if (py === height - 1) return true;
+      for (let y = py + 1; y < height; y++) if (data[y][px] > 0) return false;
+    } else if (direction === 3) {
+      if (px === 0) return true;
+      for (let x = px - 1; x >= 0; x--) if (data[py][x] > 0) return false;
+    }
+    return true;
+  }
+  let progress = true;
+  while (progress) {
+    progress = false;
+    const data = rebuild();
+    for (let k = 0; k < arrows.length; k++) {
+      if (arrows[k].has_runout) continue;
+      const point = arrows[k].path[arrows[k].path.length - 1];
+      if (canRunOut(point, arrows[k].direction, data)) {
+        arrows[k].has_runout = true;
+        progress = true;
+      }
+    }
+  }
+  const stuckIdx = arrows.filter(a => !a.has_runout).map(a => a.idx);
+  return { solved: stuckIdx.length === 0, stuckIdx };
+}
+
 function validateLevel() {
   // 1. 格式：每条 ≥2 点、相邻正交
   for (let i = 0; i < editorState.paths.length; i++) {
@@ -982,39 +1162,10 @@ function validateLevel() {
   }
   if (editorState.paths.length === 0) return { ok: false, msg: "尚无路径" };
 
-  // 3. 可解性（贪心清空，等价于源码 testCurrentData）
-  const str = encodeLevel(editorState);
-  const map = GameMapData.createMapByStr(str);
-  // 复制箭头用于模拟
-  const arrows = map.arrowDataArray.map(a => ({
-    path: a.path.slice(), direction: a.direction, has_runout: false
-  }));
-  // 重建占用矩阵
-  function rebuild() {
-    const data = [];
-    for (let y = 0; y < map.height; y++) { data.push(new Array(map.width).fill(0)); }
-    for (let i = 0; i < arrows.length; i++) {
-      if (arrows[i].has_runout) continue;
-      for (const p of arrows[i].path) data[p[1]][p[0]] = 10000 + i;
-    }
-    return data;
-  }
-  let progress = true;
-  while (progress) {
-    progress = false;
-    const data = rebuild();
-    for (let i = 0; i < arrows.length; i++) {
-      if (arrows[i].has_runout) continue;
-      const point = arrows[i].path[arrows[i].path.length - 1];
-      if (map.canRunOut(point, arrows[i].direction, data)) {
-        arrows[i].has_runout = true;
-        progress = true;
-      }
-    }
-  }
-  const stuck = arrows.filter(a => !a.has_runout).length;
-  if (stuck === 0) return { ok: true, msg: "✓ 关卡合法且有解（" + editorState.paths.length + " 条路径均可清空）" };
-  return { ok: false, msg: "✗ 无解：有 " + stuck + " 条箭头互相卡死，无法全部清空" };
+  // 3. 可解性（复用 simulateSolvability）
+  const sim = simulateSolvability(editorState.paths, editorState.width, editorState.height);
+  if (sim.solved) return { ok: true, msg: "✓ 关卡合法且有解（" + editorState.paths.length + " 条路径均可清空）" };
+  return { ok: false, msg: "✗ 无解：有 " + sim.stuckIdx.length + " 条箭头互相卡死，无法全部清空" };
 }
 
 /* =========================================================
@@ -1180,6 +1331,342 @@ document.getElementById("btn-copy").addEventListener("click", () => {
   } catch (_) {
     setStatus("复制失败，请手动选择复制", "err");
   }
+});
+
+/* =========================================================
+ *  图片生成关卡
+ * =======================================================*/
+const imgDialog = document.getElementById("image-dialog");
+const imgInput = document.getElementById("image-input");
+const imgPick = document.getElementById("img-pick");
+const imgThreshold = document.getElementById("img-threshold");
+const imgThresholdVal = document.getElementById("img-threshold-val");
+const imgInvert = document.getElementById("img-invert");
+const imgWidthIn = document.getElementById("img-width");
+const imgHeightIn = document.getElementById("img-height");
+const imgMinSize = document.getElementById("img-minsize");
+const imgPreviewName = document.getElementById("img-name");
+const imgStatus = document.getElementById("img-status");
+const imgGenBtn = document.getElementById("img-generate");
+const binaryPreview = document.getElementById("binary-preview");
+const bctx = binaryPreview.getContext("2d");
+
+// 当前加载的图片与缓存采样
+let imgState = { img: null, mask: null };
+
+function openImageDialog() {
+  // 同步网格尺寸默认值
+  imgWidthIn.value = editorState.width;
+  imgHeightIn.value = editorState.height;
+  imgDialog.classList.add("open");
+  setImgStatus("选择图片后预览将自动刷新。", "idle");
+}
+function closeImageDialog() {
+  imgDialog.classList.remove("open");
+}
+function setImgStatus(text, cls) {
+  imgStatus.textContent = text;
+  imgStatus.className = "status-box " + cls;
+}
+
+document.getElementById("btn-image").addEventListener("click", openImageDialog);
+document.getElementById("img-close").addEventListener("click", closeImageDialog);
+document.getElementById("img-cancel").addEventListener("click", closeImageDialog);
+imgDialog.addEventListener("click", (e) => { if (e.target === imgDialog) closeImageDialog(); });
+
+imgPick.addEventListener("click", () => imgInput.click());
+imgThreshold.addEventListener("input", () => {
+  imgThresholdVal.textContent = imgThreshold.value;
+  if (imgState.img) renderBinaryPreview();
+});
+imgInvert.addEventListener("change", () => { if (imgState.img) renderBinaryPreview(); });
+imgWidthIn.addEventListener("change", () => { if (imgState.img) renderBinaryPreview(); });
+imgHeightIn.addEventListener("change", () => { if (imgState.img) renderBinaryPreview(); });
+
+imgInput.addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  imgPreviewName.textContent = file.name;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      imgState.img = img;
+      renderBinaryPreview();
+    };
+    img.onerror = () => setImgStatus("图片加载失败", "err");
+    img.src = reader.result;
+  };
+  reader.onerror = () => setImgStatus("文件读取失败", "err");
+  reader.readAsDataURL(file);
+  imgInput.value = "";
+});
+
+// 把图片缩放到 width×height 并二值化，返回 mask[y][x]∈{0,1}（1=前景）
+function sampleImageToMask(img, width, height, threshold, invert) {
+  const off = document.createElement("canvas");
+  off.width = width; off.height = height;
+  const octx = off.getContext("2d");
+  octx.imageSmoothingEnabled = true;
+  // 白底，避免透明区被当前景
+  octx.fillStyle = "#ffffff";
+  octx.fillRect(0, 0, width, height);
+  octx.drawImage(img, 0, 0, width, height);
+  const data = octx.getImageData(0, 0, width, height).data;
+  const mask = [];
+  for (let y = 0; y < height; y++) {
+    mask.push(new Array(width).fill(0));
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const a = data[i + 3];
+      const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      // 正常模式：暗于阈值=前景；反色模式：亮于(255-阈值)=前景（适合浅底深色图反过来取）
+      let fg = invert
+        ? (a >= 128 && gray >= (255 - threshold))
+        : (a >= 128 && gray < threshold);
+      mask[y][x] = fg ? 1 : 0;
+    }
+  }
+  return mask;
+}
+
+function renderBinaryPreview() {
+  const w = parseInt(imgWidthIn.value);
+  const h = parseInt(imgHeightIn.value);
+  const thr = parseInt(imgThreshold.value);
+  const inv = imgInvert.checked;
+  if (!imgState.img || w < 4 || h < 4) {
+    bctx.clearRect(0, 0, binaryPreview.width, binaryPreview.height);
+    imgGenBtn.disabled = true;
+    return;
+  }
+  const mask = sampleImageToMask(imgState.img, w, h, thr, inv);
+  imgState.mask = mask;
+  // 绘制到预览 canvas（按比例放大）
+  const cw = binaryPreview.width, ch = binaryPreview.height;
+  bctx.fillStyle = "#ffffff";
+  bctx.fillRect(0, 0, cw, ch);
+  const sx = cw / w, sy = ch / h;
+  bctx.fillStyle = "#111827";
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (mask[y][x]) bctx.fillRect(Math.floor(x * sx), Math.floor(y * sy), Math.ceil(sx), Math.ceil(sy));
+    }
+  }
+  let count = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) count += mask[y][x];
+  imgGenBtn.disabled = false;
+  setImgStatus("前景像素 " + count + " / " + (w * h) + "。点「生成关卡」继续。", "info");
+}
+
+/* ---- 图像 → 路径 核心算法 ---- */
+
+// 4-连通分块
+function connectedComponents(mask, w, h, minSize) {
+  const visited = [];
+  for (let y = 0; y < h; y++) visited.push(new Array(w).fill(false));
+  const comps = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!mask[y][x] || visited[y][x]) continue;
+      const stack = [[x, y]];
+      const comp = [];
+      visited[y][x] = true;
+      while (stack.length) {
+        const [cx, cy] = stack.pop();
+        comp.push([cx, cy]);
+        const nbrs = [[cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]];
+        for (const [nx, ny] of nbrs) {
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && mask[ny][nx] && !visited[ny][nx]) {
+            visited[ny][nx] = true;
+            stack.push([nx, ny]);
+          }
+        }
+      }
+      if (comp.length >= minSize) comps.push(comp);
+    }
+  }
+  return comps;
+}
+
+// 把一个连通块（前景像素集合）编织成“前景内 + 尽量可解”的子路径数组。
+// 核心保证：所有路径只走前景像素，绝不穿背景、绝不新增非前景格 → ASCII Art 效果。
+// 策略：贪心从外（边界距离小、容易射出）往内铺；走到无路或会自我卡死就结束，换下一个外部像素起新条。
+// 被前景完全包住、朝任何方向都被挡的内部像素 → 自动留空（中等密度）。
+function fillComponentWithSolvability(comp, w, h) {
+  const fg = new Set(comp.map(p => p[0] + "," + p[1]));   // 本块前景像素集合
+  const visited = new Set();                              // 已被某条路径占用的像素
+  // 边界距离 dist[cell]：朝 4 方向扫描到网格边界，途中遇到的前景像素数取最小（不含自身）。
+  // 越小越靠外、越容易射出。完全被包住 → dist 很大。
+  function edgeDist(x, y) {
+    let best = Infinity;
+    let n;
+    n = 0; for (let yy = y - 1; yy >= 0; yy--) if (fg.has(x + "," + yy)) n++; best = Math.min(best, n);
+    n = 0; for (let xx = x + 1; xx < w; xx++) if (fg.has(xx + "," + y)) n++; best = Math.min(best, n);
+    n = 0; for (let yy = y + 1; yy < h; yy++) if (fg.has(x + "," + yy)) n++; best = Math.min(best, n);
+    n = 0; for (let xx = x - 1; xx >= 0; xx--) if (fg.has(xx + "," + y)) n++; best = Math.min(best, n);
+    return best;
+  }
+  // 在【给定占用集合 occ】下，cell 朝 dir 是否能直接射出到网格边界
+  function canOut(cell, dir, occ) {
+    const px = cell[0], py = cell[1];
+    if (dir === 0) { if (py === 0) return true; for (let y = py - 1; y >= 0; y--) if (occ.has(px + "," + y)) return false; return true; }
+    if (dir === 1) { if (px === w - 1) return true; for (let x = px + 1; x < w; x++) if (occ.has(x + "," + py)) return false; return true; }
+    if (dir === 2) { if (py === h - 1) return true; for (let y = py + 1; y < h; y++) if (occ.has(px + "," + y)) return false; return true; }
+    if (dir === 3) { if (px === 0) return true; for (let x = px - 1; x >= 0; x--) if (occ.has(x + "," + py)) return false; return true; }
+    return false;
+  }
+  function canOutAnyDir(cell, occ) {
+    return canOut(cell, 0, occ) || canOut(cell, 1, occ) || canOut(cell, 2, occ) || canOut(cell, 3, occ);
+  }
+
+  const subPaths = [];
+  // 反复：从最靠外的未访问像素起一条路径，贪心延伸
+  let guard = 0;
+  while (guard++ < comp.length * 4 + 10) {
+    // 选未访问 + 前景 + 至少有一朝向能射出 的、dist 最小的像素作起点
+    let start = null, startDist = Infinity;
+    for (const p of comp) {
+      const k = p[0] + "," + p[1];
+      if (visited.has(k)) continue;
+      // 起点暂时不把自己加入占用（canOutAnyDir 用空占用近似评估外向性）
+      const d = edgeDist(p[0], p[1]);
+      if (d < startDist) { startDist = d; start = p; }
+    }
+    if (!start) break; // 全访问完
+
+    // 起点若四向都被前景包住（即使在空占用下也射不出），直接标记访问跳过（不可解的内部像素）
+    if (!canOutAnyDir(start, visited)) {
+      visited.add(start[0] + "," + start[1]);
+      continue;
+    }
+
+    // 贪心延伸这条路径
+    const path = [start];
+    visited.add(start[0] + "," + start[1]);
+    while (true) {
+      const last = path[path.length - 1];
+      // 候选：4 邻居里 未访问 + 前景 的
+      const cands = [[last[0]+1,last[1]],[last[0]-1,last[1]],[last[0],last[1]+1],[last[0],last[1]-1]]
+        .filter(c => fg.has(c[0] + "," + c[1]) && !visited.has(c[0] + "," + c[1]));
+      if (cands.length === 0) break;
+      // 模拟：若把当前 last 留作末端，它在【其它路径占用 + 本路径其余点】下能否射出。
+      // 我们希望路径尽量长（更还原），所以只在“继续走会导致末端被卡死”时才停。
+      // 评估每个候选走过去后，新末端是否仍能射出（用 visited+候选 临时占用近似）。
+      // 选 dist 最小（最靠外）且走过去后仍可外射的候选；若没有可外射候选，但当前 last 已能射出，就停（保留可解末端）。
+      const occSnapshot = new Set(visited); // 已含本路径已走点
+      const lastCanOut = canOutAnyDir(last, occSnapshot);
+      let chosen = null, chosenDist = Infinity;
+      for (const c of cands) {
+        const occTry = new Set(occSnapshot); occTry.add(c[0] + "," + c[1]);
+        // 走到 c 后，c 作为新末端能否在某方向射出（考虑本路径其它点占用）
+        if (!canOutAnyDir(c, occTry)) continue; // 走过去会卡死，不选
+        const d = edgeDist(c[0], c[1]);
+        if (d < chosenDist) { chosenDist = d; chosen = c; }
+      }
+      if (chosen) {
+        path.push(chosen);
+        visited.add(chosen[0] + "," + chosen[1]);
+        continue;
+      }
+      // 没有可外射候选：若当前 last 能射出，结束本条（保留可解末端）；否则也结束（兜底缩短会处理）
+      if (lastCanOut) break;
+      // 当前 last 都射不出 → 本条整体可能死锁，仍记录，交给 tryShortenForSolvability 缩短
+      break;
+    }
+    if (path.length >= 2) subPaths.push(path);
+    else {
+      // 单点路径无效；标记已访问避免无限循环（已在上面 visited.add 了 start）
+    }
+  }
+  return subPaths;
+}
+
+// 可解性兜底：对死锁路径从尾部缩短（只去掉前景像素，不新增格、不穿背景）。
+// 缩短到 1 格仍死锁则删除该条。迭代直到全可解。
+function tryShortenForSolvability(paths, w, h) {
+  let dropped = 0;
+  let guard = 0;
+  while (guard++ < 2000) {
+    const sim = simulateSolvability(paths, w, h);
+    if (sim.solved) break;
+    const stuck = sim.stuckIdx;
+    if (stuck.length === 0) break;
+    let improved = false;
+    for (const si of stuck) {
+      const p = paths[si];
+      let fixed = null;
+      // 从尾部逐格缩短，找使整体可解（或死锁数减少）的最长前缀
+      for (let k = p.length - 1; k >= 2; k--) {
+        const cand = p.slice(0, k);
+        const testPaths = paths.slice();
+        testPaths[si] = cand;
+        const ts = simulateSolvability(testPaths, w, h);
+        if (ts.solved || ts.stuckIdx.length < stuck.length) { fixed = cand; break; }
+      }
+      if (fixed) { paths[si] = fixed; improved = true; break; }
+    }
+    if (!improved) {
+      // 缩短无效，删除第一条死锁
+      const si = stuck[0];
+      paths.splice(si, 1);
+      dropped++;
+    }
+  }
+  // 最终保险
+  const finalSim = simulateSolvability(paths, w, h);
+  if (!finalSim.solved) {
+    for (const si of finalSim.stuckIdx.slice().sort((a, b) => b - a)) { paths.splice(si, 1); dropped++; }
+  }
+  paths = paths.filter(p => p.length >= 2);
+  return { paths, dropped };
+}
+
+// 主入口：mask → 可解路径数组（ASCII Art 风格：占用格 ⊆ 前景像素）
+function imageToLevels(mask, w, h, minSize) {
+  const comps = connectedComponents(mask, w, h, minSize);
+  let paths = [];
+  for (const comp of comps) {
+    const subs = fillComponentWithSolvability(comp, w, h);
+    for (const s of subs) paths.push(s);
+  }
+  const r = tryShortenForSolvability(paths, w, h);
+  return { paths: r.paths, dropped: r.dropped };
+}
+
+// 生成按钮
+imgGenBtn.addEventListener("click", () => {
+  if (!imgState.mask) { setImgStatus("请先选择图片", "err"); return; }
+  const w = parseInt(imgWidthIn.value);
+  const h = parseInt(imgHeightIn.value);
+  const minSize = parseInt(imgMinSize.value);
+  if (w < 4 || h < 4) { setImgStatus("网格尺寸需 ≥4", "err"); return; }
+  setImgStatus("生成中…", "info");
+  // 用 setTimeout 让 UI 刷新
+  setTimeout(() => {
+    try {
+      const { paths, dropped } = imageToLevels(imgState.mask, w, h, minSize);
+      if (paths.length === 0) {
+        setImgStatus("未能生成任何路径（前景过少或全部被前景包住、无可解路径）。请调阈值、网格尺寸或最小连通块。", "err");
+        return;
+      }
+      // 统计前景覆盖率
+      let fgTotal = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) fgTotal += imgState.mask[y][x];
+      let usedCells = 0;
+      for (const p of paths) usedCells += p.length;
+      const cov = fgTotal > 0 ? Math.round(usedCells / fgTotal * 100) : 0;
+      editorState = { width: w, height: h, paths: paths, selectedPathIndex: -1 };
+      document.getElementById("in-width").value = w;
+      document.getElementById("in-height").value = h;
+      exitPlayMode();
+      updateSidebar();
+      closeImageDialog();
+      setStatus("已生成 " + paths.length + " 条路径，覆盖前景 " + usedCells + "/" + fgTotal + " 像素（" + cov + "%），已保证可解" + (dropped > 0 ? "（缩短/删除 " + dropped + " 条）" : ""), cov >= 60 ? "ok" : "info");
+    } catch (err) {
+      setImgStatus("生成失败：" + err.message, "err");
+    }
+  }, 20);
 });
 
 /* =========================================================
