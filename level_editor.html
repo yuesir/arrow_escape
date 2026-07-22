@@ -115,6 +115,9 @@
       background: #fafafa;
       border-radius: 8px;
       cursor: crosshair;
+      touch-action: none;
+      max-width: 100%;
+      max-height: 100%;
     }
     canvas.play-mode { cursor: pointer; }
     .mode-banner {
@@ -233,6 +236,9 @@
       padding: 3px 8px; font-size: 12px;
     }
     .life-row { display: flex; align-items: center; gap: 8px; }
+    .selection-actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .selection-actions button { padding: 6px 5px; }
+    button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
     /* ---- 图片生成弹窗 ---- */
     .modal-overlay {
@@ -301,6 +307,15 @@
       display: flex; gap: 8px; justify-content: flex-end;
       padding-top: 6px; border-top: 1px solid #f0f0f0;
     }
+    @media (max-width: 820px) {
+      .app { height: auto; min-height: 100vh; }
+      .main { flex-direction: column; }
+      .canvas-area { min-height: 58vh; padding: 10px; }
+      .sidebar { width: auto; border-left: 0; border-top: 1px solid #e5e7eb; }
+      .toolbar { padding: 8px; gap: 6px; }
+      .toolbar .brand { width: 100%; }
+      .canvas-wrap { min-height: 420px; }
+    }
   </style>
 </head>
 <body>
@@ -335,6 +350,8 @@
 
     <button id="btn-new" class="ghost-dark">新建</button>
     <button id="btn-clear" class="ghost-dark">清空路径</button>
+    <button id="btn-undo" class="ghost-dark" title="Ctrl/Cmd+Z">撤销</button>
+    <button id="btn-redo" class="ghost-dark" title="Ctrl/Cmd+Shift+Z">重做</button>
     <button id="btn-validate" class="ghost-dark">可解性校验</button>
     <button id="btn-import" class="ghost-dark">导入 mapdata</button>
     <button id="btn-image" class="ghost-dark">🖼 上传图片</button>
@@ -371,6 +388,12 @@
         <h3>路径列表</h3>
         <div id="path-list" class="path-list" style="max-height:200px">
           <div class="empty-hint">尚无路径<br>在画布上拖拽创建</div>
+        </div>
+        <div class="selection-actions">
+          <button id="btn-reverse-path" disabled title="调换起点和箭头端">反转箭头</button>
+          <button id="btn-delete-path" disabled>删除所选</button>
+          <button id="btn-trim-start" disabled>缩短首端</button>
+          <button id="btn-trim-end" disabled>缩短箭头端</button>
         </div>
       </div>
 
@@ -417,7 +440,7 @@
         <input type="range" id="img-threshold" min="0" max="255" value="128">
         <span class="val-badge" id="img-threshold-val">128</span>
         <label class="checkbox-row" style="margin-left:10px">
-          <input type="checkbox" id="img-invert"> 反色（浅底深色图）
+          <input type="checkbox" id="img-invert"> 反色（深底浅色主体）
         </label>
       </div>
 
@@ -426,11 +449,21 @@
         <input type="number" id="img-width" min="4" max="80" value="20">
         <label>高</label>
         <input type="number" id="img-height" min="4" max="80" value="20">
+        <label style="margin-left:10px">适配</label>
+        <select id="img-fit">
+          <option value="contain">完整主体</option>
+          <option value="cover">铺满裁切</option>
+          <option value="stretch">拉伸</option>
+        </select>
         <label style="margin-left:10px">最小连通块</label>
         <input type="number" id="img-minsize" min="1" max="50" value="2">
       </div>
 
       <div class="preview-wrap">
+        <div class="preview-box">
+          <img id="source-preview" alt="原图预览">
+          <span class="caption">原图</span>
+        </div>
         <div class="preview-box">
           <canvas id="binary-preview" width="220" height="220"></canvas>
           <span class="caption">二值化预览（黑=前景）</span>
@@ -575,6 +608,8 @@ class GameMapData {
     this.updateUserDataFromArrowData();
     return a;
   }
+  getMaxLife() { return this.max_life; }
+  getCurrentLife() { return this.current_life; }
   hasFailed() { return this.current_life <= 0; }
   hasFinished() {
     for (const a of this.arrowDataArray) if (!a.has_runout) return false;
@@ -593,6 +628,8 @@ const ctx = canvas.getContext("2d");
 
 // 编辑器状态
 let editorState = { width: 10, height: 10, paths: [], selectedPathIndex: -1 };
+let history = [];
+let future = [];
 // 拖拽中的临时路径
 let drawing = { active: false, current: [] };
 // 模式: 'edit' | 'play'
@@ -619,19 +656,54 @@ function decodeLevel(str) {
   if (arr.length !== 3) throw new Error("格式错误：应为 w;h;paths");
   const width = parseInt(arr[0]);
   const height = parseInt(arr[1]);
-  if (!width || !height) throw new Error("宽高无效");
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 2 || height < 2 || width > 80 || height > 80) {
+    throw new Error("宽高无效（需为 2~80 的整数）");
+  }
   const paths = [];
-  const seen = new Set();
   for (const seg of arr[2].split("|")) {
     if (!seg) continue;
     const idxs = seg.split(",").filter(s => s !== "");
     const pts = idxs.map(s => {
-      const i = parseInt(s);
+      if (!/^\d+$/.test(s.trim())) throw new Error("路径包含无效索引：" + s);
+      const i = Number(s);
+      if (i < 0 || i >= width * height) throw new Error("路径索引越界：" + i);
       return [i % width, Math.floor(i / width)];
     });
     paths.push(pts);
   }
   return { width, height, paths, selectedPathIndex: -1 };
+}
+function cloneEditorState() {
+  return {
+    width: editorState.width,
+    height: editorState.height,
+    paths: editorState.paths.map(path => path.map(point => point.slice())),
+    selectedPathIndex: editorState.selectedPathIndex
+  };
+}
+function recordHistory() {
+  history.push(cloneEditorState());
+  if (history.length > 100) history.shift();
+  future = [];
+}
+function restoreEditorState(state) {
+  editorState = state;
+  document.getElementById("in-width").value = state.width;
+  document.getElementById("in-height").value = state.height;
+  exitPlayMode();
+  updateSidebar();
+}
+function undo() {
+  if (!history.length) return;
+  future.push(cloneEditorState());
+  restoreEditorState(history.pop());
+  setStatus("已撤销上一步", "info");
+}
+function redo() {
+  if (!future.length) return;
+  history.push(cloneEditorState());
+  restoreEditorState(future.pop());
+  setStatus("已重做", "info");
 }
 
 /* =========================================================
@@ -932,9 +1004,9 @@ function appendToDrawing(cell) {
   }
 }
 
-canvas.addEventListener("mousedown", (e) => {
+canvas.addEventListener("pointerdown", (e) => {
   if (mode !== "edit") return;
-  if (e.button !== 0) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
   const cell = eventToCell(e);
   if (!cell) return;
   // 点击已有路径：选中它（不开始绘制）
@@ -947,24 +1019,30 @@ canvas.addEventListener("mousedown", (e) => {
   editorState.selectedPathIndex = -1;
   drawing.active = true;
   drawing.current = [];
+  canvas.setPointerCapture(e.pointerId);
   appendToDrawing(cell);
   updateSidebar();
 });
-canvas.addEventListener("mousemove", (e) => {
+canvas.addEventListener("pointermove", (e) => {
   if (mode !== "edit" || !drawing.active) return;
   const cell = eventToCell(e);
   if (!cell) return;
   appendToDrawing(cell);
 });
-window.addEventListener("mouseup", () => {
+canvas.addEventListener("pointerup", () => {
   if (mode !== "edit" || !drawing.active) return;
   drawing.active = false;
   if (drawing.current.length >= 2) {
+    recordHistory();
     editorState.paths.push(drawing.current.slice());
     editorState.selectedPathIndex = editorState.paths.length - 1;
   }
   drawing.current = [];
   updateSidebar();
+});
+canvas.addEventListener("pointercancel", () => {
+  drawing.active = false;
+  drawing.current = [];
 });
 function findPathAt(cell) {
   for (let i = 0; i < editorState.paths.length; i++) {
@@ -977,8 +1055,20 @@ function findPathAt(cell) {
 
 // 键盘删除
 window.addEventListener("keydown", (e) => {
-  if (mode !== "edit") return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    if (e.shiftKey) redo(); else undo();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "y") {
+    e.preventDefault();
+    redo();
+    return;
+  }
+  if (mode !== "edit" || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
   if ((e.key === "Delete" || e.key === "Backspace") && editorState.selectedPathIndex >= 0) {
+    recordHistory();
     editorState.paths.splice(editorState.selectedPathIndex, 1);
     editorState.selectedPathIndex = -1;
     updateSidebar();
@@ -1058,6 +1148,7 @@ function updateSidebar() {
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
         const idx = parseInt(el.dataset.del);
+        recordHistory();
         editorState.paths.splice(idx, 1);
         if (editorState.selectedPathIndex === idx) editorState.selectedPathIndex = -1;
         else if (editorState.selectedPathIndex > idx) editorState.selectedPathIndex--;
@@ -1067,6 +1158,13 @@ function updateSidebar() {
   }
 
   document.getElementById("stat-list").textContent = levelList.length;
+  const hasSelection = editorState.selectedPathIndex >= 0 &&
+    editorState.selectedPathIndex < editorState.paths.length;
+  ["btn-reverse-path", "btn-delete-path", "btn-trim-start", "btn-trim-end"].forEach(id => {
+    document.getElementById(id).disabled = !hasSelection;
+  });
+  document.getElementById("btn-undo").disabled = history.length === 0;
+  document.getElementById("btn-redo").disabled = future.length === 0;
 }
 
 function setStatus(text, cls) {
@@ -1084,7 +1182,7 @@ function flashStatus(text, cls) {
 // 通用可解性模拟：给定任意 paths 数组与网格尺寸，返回死锁箭头的索引集合。
 // paths 元素为 [[x,y],...]；不依赖 editorState，供图像生成器复用。
 function simulateSolvability(paths, width, height) {
-  if (paths.length === 0) return { solved: true, stuckIdx: [] };
+  if (paths.length === 0) return { solved: true, stuckIdx: [], solveOrder: [] };
   const arrows = [];
   for (let i = 0; i < paths.length; i++) {
     const p = paths[i];
@@ -1123,6 +1221,7 @@ function simulateSolvability(paths, width, height) {
     return true;
   }
   let progress = true;
+  const solveOrder = [];
   while (progress) {
     progress = false;
     const data = rebuild();
@@ -1131,12 +1230,13 @@ function simulateSolvability(paths, width, height) {
       const point = arrows[k].path[arrows[k].path.length - 1];
       if (canRunOut(point, arrows[k].direction, data)) {
         arrows[k].has_runout = true;
+        solveOrder.push(arrows[k].idx);
         progress = true;
       }
     }
   }
   const stuckIdx = arrows.filter(a => !a.has_runout).map(a => a.idx);
-  return { solved: stuckIdx.length === 0, stuckIdx };
+  return { solved: stuckIdx.length === 0, stuckIdx, solveOrder };
 }
 
 function validateLevel() {
@@ -1144,6 +1244,17 @@ function validateLevel() {
   for (let i = 0; i < editorState.paths.length; i++) {
     const p = editorState.paths[i];
     if (p.length < 2) return { ok: false, msg: "路径 " + (i + 1) + " 点数 < 2" };
+    const own = new Set();
+    for (const point of p) {
+      if (!Number.isInteger(point[0]) || !Number.isInteger(point[1]) ||
+          point[0] < 0 || point[0] >= editorState.width ||
+          point[1] < 0 || point[1] >= editorState.height) {
+        return { ok: false, msg: "路径 " + (i + 1) + " 包含越界坐标" };
+      }
+      const key = point[0] + "," + point[1];
+      if (own.has(key)) return { ok: false, msg: "路径 " + (i + 1) + " 存在自重叠" };
+      own.add(key);
+    }
     for (let j = 1; j < p.length; j++) {
       const md = Math.abs(p[j][0] - p[j - 1][0]) + Math.abs(p[j][1] - p[j - 1][1]);
       if (md !== 1) return { ok: false, msg: "路径 " + (i + 1) + " 第 " + j + " 段非正交相邻" };
@@ -1164,7 +1275,10 @@ function validateLevel() {
 
   // 3. 可解性（复用 simulateSolvability）
   const sim = simulateSolvability(editorState.paths, editorState.width, editorState.height);
-  if (sim.solved) return { ok: true, msg: "✓ 关卡合法且有解（" + editorState.paths.length + " 条路径均可清空）" };
+  if (sim.solved) return {
+    ok: true,
+    msg: "✓ 关卡合法且有解（推荐清除顺序：" + sim.solveOrder.map(i => i + 1).join(" → ") + "）"
+  };
   return { ok: false, msg: "✗ 无解：有 " + sim.stuckIdx.length + " 条箭头互相卡死，无法全部清空" };
 }
 
@@ -1176,6 +1290,7 @@ document.getElementById("btn-apply-size").addEventListener("click", () => {
   const w = parseInt(document.getElementById("in-width").value);
   const h = parseInt(document.getElementById("in-height").value);
   if (w < 2 || h < 2 || w > 80 || h > 80) { flashStatus("尺寸需在 2~80 之间", "err"); return; }
+  recordHistory();
   // 丢弃越界路径
   editorState.paths = editorState.paths.filter(p => p.every(c => c[0] < w && c[1] < h));
   editorState.width = w;
@@ -1197,6 +1312,7 @@ document.querySelectorAll(".preset-btn[data-size]").forEach(b => {
 document.getElementById("btn-new").addEventListener("click", () => {
   const w = parseInt(document.getElementById("in-width").value);
   const h = parseInt(document.getElementById("in-height").value);
+  recordHistory();
   editorState = { width: w, height: h, paths: [], selectedPathIndex: -1 };
   exitPlayMode();
   updateSidebar();
@@ -1204,11 +1320,38 @@ document.getElementById("btn-new").addEventListener("click", () => {
 });
 // 清空路径
 document.getElementById("btn-clear").addEventListener("click", () => {
+  if (!editorState.paths.length) return;
+  recordHistory();
   editorState.paths = [];
   editorState.selectedPathIndex = -1;
   updateSidebar();
   setStatus("已清空所有路径", "info");
 });
+document.getElementById("btn-undo").addEventListener("click", undo);
+document.getElementById("btn-redo").addEventListener("click", redo);
+function mutateSelectedPath(action, successText) {
+  const idx = editorState.selectedPathIndex;
+  if (idx < 0 || idx >= editorState.paths.length) return;
+  recordHistory();
+  action(editorState.paths[idx], idx);
+  if (editorState.paths[idx] && editorState.paths[idx].length < 2) {
+    editorState.paths.splice(idx, 1);
+    editorState.selectedPathIndex = -1;
+  }
+  updateSidebar();
+  setStatus(successText, "info");
+}
+document.getElementById("btn-reverse-path").addEventListener("click", () =>
+  mutateSelectedPath(path => path.reverse(), "已反转所选箭头方向"));
+document.getElementById("btn-delete-path").addEventListener("click", () =>
+  mutateSelectedPath((path, idx) => {
+    editorState.paths.splice(idx, 1);
+    editorState.selectedPathIndex = -1;
+  }, "已删除所选路径"));
+document.getElementById("btn-trim-start").addEventListener("click", () =>
+  mutateSelectedPath(path => path.shift(), "已缩短所选路径首端"));
+document.getElementById("btn-trim-end").addEventListener("click", () =>
+  mutateSelectedPath(path => path.pop(), "已缩短所选路径箭头端"));
 // 校验
 document.getElementById("btn-validate").addEventListener("click", () => {
   const r = validateLevel();
@@ -1285,6 +1428,7 @@ fileInput.addEventListener("change", (e) => {
       const idx = parseInt(ans) - 1;
       if (isNaN(idx) || idx < 0 || idx >= data.length) { setStatus("序号无效", "err"); return; }
       const st = decodeLevel(data[idx]);
+      recordHistory();
       editorState = st;
       document.getElementById("in-width").value = st.width;
       document.getElementById("in-height").value = st.height;
@@ -1345,7 +1489,9 @@ const imgInvert = document.getElementById("img-invert");
 const imgWidthIn = document.getElementById("img-width");
 const imgHeightIn = document.getElementById("img-height");
 const imgMinSize = document.getElementById("img-minsize");
+const imgFit = document.getElementById("img-fit");
 const imgPreviewName = document.getElementById("img-name");
+const sourcePreview = document.getElementById("source-preview");
 const imgStatus = document.getElementById("img-status");
 const imgGenBtn = document.getElementById("img-generate");
 const binaryPreview = document.getElementById("binary-preview");
@@ -1382,6 +1528,7 @@ imgThreshold.addEventListener("input", () => {
 imgInvert.addEventListener("change", () => { if (imgState.img) renderBinaryPreview(); });
 imgWidthIn.addEventListener("change", () => { if (imgState.img) renderBinaryPreview(); });
 imgHeightIn.addEventListener("change", () => { if (imgState.img) renderBinaryPreview(); });
+imgFit.addEventListener("change", () => { if (imgState.img) renderBinaryPreview(); });
 
 imgInput.addEventListener("change", (e) => {
   const file = e.target.files[0];
@@ -1392,6 +1539,7 @@ imgInput.addEventListener("change", (e) => {
     const img = new Image();
     img.onload = () => {
       imgState.img = img;
+      sourcePreview.src = reader.result;
       renderBinaryPreview();
     };
     img.onerror = () => setImgStatus("图片加载失败", "err");
@@ -1403,15 +1551,24 @@ imgInput.addEventListener("change", (e) => {
 });
 
 // 把图片缩放到 width×height 并二值化，返回 mask[y][x]∈{0,1}（1=前景）
-function sampleImageToMask(img, width, height, threshold, invert) {
+function sampleImageToMask(img, width, height, threshold, invert, fit) {
   const off = document.createElement("canvas");
   off.width = width; off.height = height;
   const octx = off.getContext("2d");
   octx.imageSmoothingEnabled = true;
   // 白底，避免透明区被当前景
-  octx.fillStyle = "#ffffff";
+  octx.fillStyle = invert ? "#000000" : "#ffffff";
   octx.fillRect(0, 0, width, height);
-  octx.drawImage(img, 0, 0, width, height);
+  if (fit === "stretch") {
+    octx.drawImage(img, 0, 0, width, height);
+  } else {
+    const scale = fit === "cover"
+      ? Math.max(width / img.naturalWidth, height / img.naturalHeight)
+      : Math.min(width / img.naturalWidth, height / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    octx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
+  }
   const data = octx.getImageData(0, 0, width, height).data;
   const mask = [];
   for (let y = 0; y < height; y++) {
@@ -1440,7 +1597,7 @@ function renderBinaryPreview() {
     imgGenBtn.disabled = true;
     return;
   }
-  const mask = sampleImageToMask(imgState.img, w, h, thr, inv);
+  const mask = sampleImageToMask(imgState.img, w, h, thr, inv, imgFit.value);
   imgState.mask = mask;
   // 绘制到预览 canvas（按比例放大）
   const cw = binaryPreview.width, ch = binaryPreview.height;
@@ -1656,6 +1813,7 @@ imgGenBtn.addEventListener("click", () => {
       let usedCells = 0;
       for (const p of paths) usedCells += p.length;
       const cov = fgTotal > 0 ? Math.round(usedCells / fgTotal * 100) : 0;
+      recordHistory();
       editorState = { width: w, height: h, paths: paths, selectedPathIndex: -1 };
       document.getElementById("in-width").value = w;
       document.getElementById("in-height").value = h;
